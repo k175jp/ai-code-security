@@ -1,5 +1,5 @@
 // 第7章：秘密情報・内部情報の漏えい
-const { test } = require('node:test');
+const { describe, test } = require('node:test');
 const assert = require('node:assert');
 const crypto = require('node:crypto');
 const fs = require('node:fs');
@@ -33,17 +33,6 @@ function fixedUserApp(db) {
   return app;
 }
 
-test('7-3 ❌ パスワードハッシュやリセット用トークンまで返ってしまう', async () => {
-  const res = await request(vulnerableUserApp(setupDb())).get('/api/users/1');
-  assert.ok('password_hash' in res.body);
-  assert.ok('reset_token' in res.body);
-});
-
-test('7-3 ✅ 必要な項目だけが返る', async () => {
-  const res = await request(fixedUserApp(setupDb())).get('/api/users/1');
-  assert.deepStrictEqual(Object.keys(res.body).sort(), ['id', 'name']);
-});
-
 // ===== 7-4. エラーの中身をそのまま返す =====
 function brokenRoute(db) {
   return (req, res, next) => {
@@ -76,39 +65,58 @@ function fixedErrorApp(db, logs) {
   return app;
 }
 
-test('7-4 ❌ テーブル名やファイルの場所がレスポンスに含まれる', async () => {
-  const res = await request(vulnerableErrorApp(setupDb())).get('/api/report');
-  assert.match(res.text, /user_secrets_table/);
-  assert.match(res.text, /secrets\.test\.js/);
-});
+describe('第7章 秘密情報の漏えい', () => {
+  describe('7-3 必要以上のデータを返してしまう', () => {
+    test('❌ 脆弱版：ユーザ情報のAPIが、パスワードハッシュやリセット用トークンまで返してしまう', async () => {
+      const res = await request(vulnerableUserApp(setupDb())).get('/api/users/1');
+      assert.ok('password_hash' in res.body);
+      assert.ok('reset_token' in res.body);
+    });
 
-test('7-4 ✅ レスポンスには内部情報が含まれず、ログには残る', async () => {
-  const logs = [];
-  const res = await request(fixedErrorApp(setupDb(), logs)).get('/api/report');
-  assert.strictEqual(res.status, 500);
-  assert.doesNotMatch(res.text, /user_secrets_table|secrets\.test\.js|SqliteError/);
-  assert.strictEqual(logs.length, 1);
-  assert.strictEqual(logs[0].errorId, res.body.errorId);
-});
+    test('✅ 修正版：ユーザ情報のAPIは、画面に必要な id と name だけを返す', async () => {
+      const res = await request(fixedUserApp(setupDb())).get('/api/users/1');
+      assert.deepStrictEqual(Object.keys(res.body).sort(), ['id', 'name']);
+    });
+  });
 
-// ===== 7-5. 公開するファイルに秘密情報が紛れ込んでいないか調べる =====
-test('7-5 ✅ ビルド結果のフォルダから、APIキーらしき文字列を見つける', () => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ch07-dist-'));
-  fs.mkdirSync(path.join(dir, 'assets'));
-  // ダミーのAPIキー（実在しない値）を、ビルド済みJSに紛れ込ませる
-  fs.writeFileSync(
-    path.join(dir, 'assets', 'index-abc123.js'),
-    'const client=new OpenAI({apiKey:"sk-proj-' + 'X'.repeat(40) + '"});'
-  );
-  fs.writeFileSync(path.join(dir, 'index.html'), '<html><body>ok</body></html>');
-  const findings = scanDirectory(dir);
-  assert.strictEqual(findings.length, 1);
-  assert.strictEqual(findings[0].rule, 'OpenAI APIキー');
-  assert.match(findings[0].file, /index-abc123\.js$/);
-});
+  describe('7-4 エラーの詳細を返してしまう', () => {
+    test('❌ 脆弱版：エラーのレスポンスに、テーブル名やファイルの場所が含まれてしまう', async () => {
+      const res = await request(vulnerableErrorApp(setupDb())).get('/api/report');
+      assert.match(res.text, /user_secrets_table/); // テーブル名
+      assert.match(res.text, /secrets\.test\.js/); // ファイルの場所（スタックトレース）
+    });
 
-test('7-5 ✅ 問題がなければ何も見つからない', () => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ch07-dist-'));
-  fs.writeFileSync(path.join(dir, 'app.js'), 'console.log("hello")');
-  assert.deepStrictEqual(scanDirectory(dir), []);
+    test('✅ 修正版：レスポンスには内部情報を含めず、詳細はログに残す', async () => {
+      const logs = [];
+      const res = await request(fixedErrorApp(setupDb(), logs)).get('/api/report');
+      assert.strictEqual(res.status, 500);
+      assert.doesNotMatch(res.text, /user_secrets_table|secrets\.test\.js|SqliteError/);
+      // 詳細はログに残り、レスポンスの errorId でログを探せる
+      assert.strictEqual(logs.length, 1);
+      assert.strictEqual(logs[0].errorId, res.body.errorId);
+    });
+  });
+
+  describe('7-5 公開するファイルにAPIキーが紛れ込んでいないか調べる', () => {
+    test('✅ 確認スクリプト：ビルド結果のフォルダから、APIキーらしき文字列を見つける', () => {
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ch07-dist-'));
+      fs.mkdirSync(path.join(dir, 'assets'));
+      // ダミーのAPIキー（実在しない値）を、ビルド済みJSに紛れ込ませる
+      fs.writeFileSync(
+        path.join(dir, 'assets', 'index-abc123.js'),
+        'const client=new OpenAI({apiKey:"sk-proj-' + 'X'.repeat(40) + '"});'
+      );
+      fs.writeFileSync(path.join(dir, 'index.html'), '<html><body>ok</body></html>');
+      const findings = scanDirectory(dir);
+      assert.strictEqual(findings.length, 1);
+      assert.strictEqual(findings[0].rule, 'OpenAI APIキー');
+      assert.match(findings[0].file, /index-abc123\.js$/);
+    });
+
+    test('✅ 確認スクリプト：問題がなければ何も見つからない', () => {
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ch07-dist-'));
+      fs.writeFileSync(path.join(dir, 'app.js'), 'console.log("hello")');
+      assert.deepStrictEqual(scanDirectory(dir), []);
+    });
+  });
 });

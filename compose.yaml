@@ -1,7 +1,7 @@
 name: ai-code-security-book
 
 # 使い方:
-#   docker compose run --rm test                              … 全58件のテストを実行
+#   docker compose run --rm test                              … 全64件のテストを実行
 #   docker compose run --rm test node --test "ch03/*.test.js" … 第3章のテストだけ実行
 services:
   test:

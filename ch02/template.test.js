@@ -1,6 +1,6 @@
 // 第2章：自分のアプリ用テストのテンプレート
 // 「2人のユーザで同じ操作をして、他人のデータに触れないこと」を確かめる基本形
-const { test } = require('node:test');
+const { describe, test } = require('node:test');
 const assert = require('node:assert');
 const express = require('express');
 const request = require('supertest');
@@ -27,25 +27,30 @@ function createApp() {
   return app;
 }
 
+// テスト用のユーザ（x-test-user ヘッダに入れる値）。メモ1は Alice、メモ2は Bob のもの
 const ALICE = '1';
 const BOB = '2';
 
-test('未ログインは401', async () => {
-  const res = await request(createApp()).get('/api/notes/1');
-  assert.strictEqual(res.status, 401);
-});
+describe('第2章 準備', () => {
+  describe('2人のユーザで試すテストのテンプレート', () => {
+    test('✅ テンプレート：ログインしていないと、メモを読めない（401）', async () => {
+      const res = await request(createApp()).get('/api/notes/1');
+      assert.strictEqual(res.status, 401);
+    });
 
-test('Aliceは自分のメモを読める', async () => {
-  const res = await request(createApp()).get('/api/notes/1').set('x-test-user', ALICE);
-  assert.strictEqual(res.status, 200);
-});
+    test('✅ テンプレート：Aliceは自分のメモを読める', async () => {
+      const res = await request(createApp()).get('/api/notes/1').set('x-test-user', ALICE);
+      assert.strictEqual(res.status, 200);
+    });
 
-test('AliceはBobのメモを読めない', async () => {
-  const res = await request(createApp()).get('/api/notes/2').set('x-test-user', ALICE);
-  assert.strictEqual(res.status, 404);
-});
+    test('✅ テンプレート：AliceはBobのメモを読めない（404）', async () => {
+      const res = await request(createApp()).get('/api/notes/2').set('x-test-user', ALICE);
+      assert.strictEqual(res.status, 404);
+    });
 
-test('BobはAliceのメモを読めない', async () => {
-  const res = await request(createApp()).get('/api/notes/1').set('x-test-user', BOB);
-  assert.strictEqual(res.status, 404);
+    test('✅ テンプレート：BobはAliceのメモを読めない（404）', async () => {
+      const res = await request(createApp()).get('/api/notes/1').set('x-test-user', BOB);
+      assert.strictEqual(res.status, 404);
+    });
+  });
 });

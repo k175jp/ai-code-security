@@ -1,13 +1,13 @@
 # 検証用コード
 
-Zennの本「脆弱性診断士が教える AIが書いたWebアプリの守り方」に載せているコードと、その動作を確かめるテスト（58件）です。
+Zennの本「脆弱性診断士が教える AIが書いたWebアプリの守り方」に載せているコードと、その動作を確かめるテスト（64件）です。
 
 ## Dockerで実行する
 
 Dockerが入っていて `docker compose` コマンドが使える状態なら、Node.js のインストールは不要です。
 
 ```bash
-docker compose run --rm test                               # 全58件
+docker compose run --rm test                               # 全64件
 docker compose run --rm test node --test "ch03/*.test.js"  # 第3章だけ
 ```
 

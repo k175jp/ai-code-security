@@ -1,5 +1,5 @@
 // 第3章：アクセス制御の不備（認可の欠落）
-const { test } = require('node:test');
+const { describe, test } = require('node:test');
 const assert = require('node:assert');
 const express = require('express');
 const Database = require('better-sqlite3');
@@ -25,6 +25,14 @@ function auth(db) {
     req.user = user;
     next();
   };
+}
+
+// テスト用のユーザ（x-test-user ヘッダに入れる値）。メモ1は Alice、メモ2は Bob のもの
+const ALICE = '1';
+const ADMIN = '9';
+
+function noteExists(db, id) {
+  return db.prepare('SELECT 1 FROM notes WHERE id = ?').get(id) !== undefined;
 }
 
 // ===== 3-1. 閲覧は守られているのに、削除が守られていない =====
@@ -56,28 +64,6 @@ function fixedDeleteApp(db) {
   return app;
 }
 
-test('3-1 ❌ AliceがBobのメモを削除できてしまう', async () => {
-  const db = setupDb();
-  const app = vulnerableDeleteApp(db);
-  // 閲覧は正しく拒否される
-  const read = await request(app).get('/api/notes/2').set('x-test-user', '1');
-  assert.strictEqual(read.status, 404);
-  // 削除は通ってしまう
-  const del = await request(app).delete('/api/notes/2').set('x-test-user', '1');
-  assert.strictEqual(del.status, 204);
-  assert.strictEqual(db.prepare('SELECT COUNT(*) AS c FROM notes WHERE id = 2').get().c, 0);
-});
-
-test('3-1 ✅ 他人のメモは削除できず、自分のメモは削除できる', async () => {
-  const db = setupDb();
-  const app = fixedDeleteApp(db);
-  const other = await request(app).delete('/api/notes/2').set('x-test-user', '1');
-  assert.strictEqual(other.status, 404);
-  assert.strictEqual(db.prepare('SELECT COUNT(*) AS c FROM notes WHERE id = 2').get().c, 1);
-  const own = await request(app).delete('/api/notes/1').set('x-test-user', '1');
-  assert.strictEqual(own.status, 204);
-});
-
 // ===== 3-2. 管理者APIに権限チェックがない =====
 function vulnerableAdminApp(db) {
   const app = express();
@@ -103,20 +89,6 @@ function fixedAdminApp(db) {
   });
   return app;
 }
-
-test('3-2 ❌ 一般ユーザが管理者APIを呼べてしまう', async () => {
-  const res = await request(vulnerableAdminApp(setupDb())).get('/api/admin/users').set('x-test-user', '1');
-  assert.strictEqual(res.status, 200);
-  assert.strictEqual(res.body.length, 3);
-});
-
-test('3-2 ✅ 一般ユーザは403、管理者は200', async () => {
-  const app = fixedAdminApp(setupDb());
-  const user = await request(app).get('/api/admin/users').set('x-test-user', '1');
-  assert.strictEqual(user.status, 403);
-  const admin = await request(app).get('/api/admin/users').set('x-test-user', '9');
-  assert.strictEqual(admin.status, 200);
-});
 
 // ===== 3-3. 送られてきた項目をそのまま保存する（マスアサインメント） =====
 function vulnerableProfileApp(db) {
@@ -151,18 +123,64 @@ function fixedProfileApp(db) {
   return app;
 }
 
-test('3-3 ❌ プロフィール更新で role を admin に書き換えられてしまう', async () => {
-  const db = setupDb();
-  await request(vulnerableProfileApp(db)).patch('/api/me').set('x-test-user', '1')
-    .send({ bio: 'よろしく', role: 'admin' });
-  assert.strictEqual(db.prepare('SELECT role FROM users WHERE id = 1').get().role, 'admin');
-});
+describe('第3章 アクセス制御の不備', () => {
+  describe('3-1 閲覧は守られているのに、削除が守られていない', () => {
+    test('❌ 脆弱版：AliceがBobのメモを削除できてしまう', async () => {
+      const db = setupDb();
+      const app = vulnerableDeleteApp(db);
+      // 閲覧は正しく拒否される
+      const read = await request(app).get('/api/notes/2').set('x-test-user', ALICE);
+      assert.strictEqual(read.status, 404);
+      // 削除は通ってしまう
+      const deleted = await request(app).delete('/api/notes/2').set('x-test-user', ALICE);
+      assert.strictEqual(deleted.status, 204);
+      assert.strictEqual(noteExists(db, 2), false); // Bobのメモが消えている
+    });
 
-test('3-3 ✅ role は無視され、bio だけが更新される', async () => {
-  const db = setupDb();
-  await request(fixedProfileApp(db)).patch('/api/me').set('x-test-user', '1')
-    .send({ bio: 'よろしく', role: 'admin' });
-  const row = db.prepare('SELECT role, bio FROM users WHERE id = 1').get();
-  assert.strictEqual(row.role, 'user');
-  assert.strictEqual(row.bio, 'よろしく');
+    test('✅ 修正版：AliceはBobのメモを削除できず（404）、自分のメモは削除できる', async () => {
+      const db = setupDb();
+      const app = fixedDeleteApp(db);
+      const other = await request(app).delete('/api/notes/2').set('x-test-user', ALICE);
+      assert.strictEqual(other.status, 404);
+      assert.strictEqual(noteExists(db, 2), true); // Bobのメモは残っている
+      const own = await request(app).delete('/api/notes/1').set('x-test-user', ALICE);
+      assert.strictEqual(own.status, 204);
+    });
+  });
+
+  describe('3-2 管理者用のAPIが誰でも呼べる', () => {
+    test('❌ 脆弱版：一般ユーザが管理者用のAPIを呼べてしまう', async () => {
+      const app = vulnerableAdminApp(setupDb());
+      const res = await request(app).get('/api/admin/users').set('x-test-user', ALICE);
+      assert.strictEqual(res.status, 200);
+      assert.strictEqual(res.body.length, 3); // 全ユーザ（3人）の一覧が返ってしまう
+    });
+
+    test('✅ 修正版：一般ユーザが管理者用のAPIを呼ぶと拒否され（403）、管理者は使える', async () => {
+      const app = fixedAdminApp(setupDb());
+      const user = await request(app).get('/api/admin/users').set('x-test-user', ALICE);
+      assert.strictEqual(user.status, 403);
+      const admin = await request(app).get('/api/admin/users').set('x-test-user', ADMIN);
+      assert.strictEqual(admin.status, 200);
+    });
+  });
+
+  describe('3-3 送られてきた項目をそのまま保存する（マスアサインメント）', () => {
+    test('❌ 脆弱版：プロフィール更新で role を admin に書き換えられてしまう', async () => {
+      const db = setupDb();
+      await request(vulnerableProfileApp(db)).patch('/api/me').set('x-test-user', ALICE)
+        .send({ bio: 'よろしく', role: 'admin' }); // 画面にはない role も送る
+      const alice = db.prepare('SELECT role FROM users WHERE id = 1').get();
+      assert.strictEqual(alice.role, 'admin'); // 管理者になってしまう
+    });
+
+    test('✅ 修正版：送られてきた role は無視され、bio だけが更新される', async () => {
+      const db = setupDb();
+      await request(fixedProfileApp(db)).patch('/api/me').set('x-test-user', ALICE)
+        .send({ bio: 'よろしく', role: 'admin' });
+      const alice = db.prepare('SELECT role, bio FROM users WHERE id = 1').get();
+      assert.strictEqual(alice.role, 'user');
+      assert.strictEqual(alice.bio, 'よろしく');
+    });
+  });
 });
