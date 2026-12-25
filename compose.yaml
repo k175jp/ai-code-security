@@ -1,0 +1,17 @@
+name: ai-code-security-book
+
+# 使い方:
+#   docker compose run --rm test                              … 全58件のテストを実行
+#   docker compose run --rm test node --test "ch03/*.test.js" … 第3章のテストだけ実行
+services:
+  test:
+    build: .
+    image: ai-code-security-book-samples
+    volumes:
+      # dev フォルダの中身をそのまま使う（テストを書き換えても作り直し不要）
+      - .:/app
+      # node_modules はコンテナ用のものを使う（Windows/Macで入れたものと混ざらないように）
+      - node_modules:/app/node_modules
+
+volumes:
+  node_modules:
